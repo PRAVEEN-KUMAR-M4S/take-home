@@ -13,34 +13,52 @@ class SyncStatusChip extends StatelessWidget {
     final (label, foreground, background) = switch (status) {
       SyncStatus.pending => (
         'Pending',
-        Colors.grey.shade800,
-        Colors.grey.shade200,
+        const Color(0xFF545E6B),
+        const Color(0xFFE8ECF0),
       ),
       SyncStatus.syncing => (
         'Syncing',
-        Colors.blue.shade800,
-        Colors.blue.shade100,
+        const Color(0xFF1D5FA8),
+        const Color(0xFFDCEBFF),
       ),
       SyncStatus.synced => (
         'Synced',
-        Colors.green.shade800,
-        Colors.green.shade100,
+        const Color(0xFF1E7A4C),
+        const Color(0xFFDDF3E4),
       ),
-      SyncStatus.failed => ('Failed', Colors.red.shade800, Colors.red.shade100),
+      SyncStatus.failed => (
+        'Failed',
+        const Color(0xFFB3261E),
+        const Color(0xFFFBE0DE),
+      ),
     };
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       decoration: BoxDecoration(
         color: background,
         borderRadius: BorderRadius.circular(999),
       ),
-      child: Text(
-        label,
-        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-          color: foreground,
-          fontWeight: FontWeight.w600,
-        ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 6,
+            height: 6,
+            decoration: BoxDecoration(
+              color: foreground,
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            label,
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+              color: foreground,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
       ),
     );
   }

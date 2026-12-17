@@ -27,7 +27,7 @@ If more than one device is connected, pick one: `flutter run -d windows` or
 flutter test
 ```
 
-14 tests, no real delays:
+15 tests, no real delays:
 
 - `test/sync_visits_test.dart`: sync rules (success, failure then retry,
   backoff, oldest first, one failure does not block others, concurrent
@@ -35,7 +35,7 @@ flutter test
 - `test/visit_repository_impl_test.dart`: visits survive closing and reopening
   the Hive box; sorting, upsert, and `resetSyncingToPending`
 - `test/visit_form_test.dart`: double-tap on Save creates one visit; validation
-  errors
+  errors; save failure shows an error and keeps the input
 - `test/support/fakes.dart`: in-memory repository, fixed clock, fake timer
   factory, and an API that waits until the test releases it
 
@@ -51,9 +51,6 @@ lib/
     offline_simulator.dart       debug interface for the "Simulate offline" switch
     error/
       failures.dart              Failure (message only) shared by the layers
-    network/
-      api_client.dart            ApiClient: fake API with delay, random failure,
-                                 offline switch, idempotent by visit id
     theme/
       app_theme.dart
   features/visits/
@@ -63,19 +60,28 @@ lib/
       repositories/
         visit_repository.dart    storage interface
       visit_api.dart             VisitApi interface and ApiException
-      usecases/
+      sync_scheduler.dart        when sync runs: one pass at a time, recovery,
+                                 retry timer, change events
+      usecases/                  one operation per file
         add_visit.dart           builds a new visit and saves it locally
-        sync_visits.dart         sync and retry rules, no Flutter imports
+        get_visits.dart          returns all visits, oldest first
+        send_visit.dart          sends one visit and saves its new status
+        sync_visits.dart         sends all unsynced visits, oldest first
+        reset_syncing_visits.dart  resets stuck "syncing" visits to pending
     data/
       models/
         visit_model.dart         Visit <-> plain map conversion
       datasources/
-        visit_local_datasource.dart  the only class that imports Hive
+        api_client.dart          fake API (implements domain VisitApi): delay,
+                                 random failure, offline switch, idempotent
+        visit_local_datasource.dart  the only class that imports Hive;
+                                 reads and writes VisitModel only
       repositories/
-        visit_repository_impl.dart   implements VisitRepository
+        visit_repository_impl.dart   implements VisitRepository; maps
+                                 VisitModel <-> Visit
     presentation/
       cubit/
-        visits_cubit.dart / visits_state.dart   today list and visit form
+        visits_cubit.dart / visits_state.dart   today list; sealed states
       screens/
         today_visits_screen.dart
         visit_form_screen.dart
@@ -85,8 +91,11 @@ test/
 ```
 
 Dependencies point inward: presentation uses domain interfaces and use cases.
-Data classes implement the domain interfaces. `main.dart` is the only file that
-creates Hive, the fake API, and the use cases, then passes them to
+Data classes implement the domain interfaces. Core has no feature imports: the
+fake API lives in the visits data layer, not in core. The local data source
+works with `VisitModel` only; the repository maps models to entities.
+`main.dart` is the only file that creates Hive, the fake API, and the use
+cases, then passes them to
 `ShopVisitsApp`. The app gives them to the widget tree with
 `MultiRepositoryProvider` and creates one `VisitsCubit` with
 `BlocProvider(create:)`. The UI never talks to Hive or the API directly.
@@ -95,16 +104,19 @@ creates Hive, the fake API, and the use cases, then passes them to
 
 1. The form calls `AddVisit`. It saves the visit to Hive with status `pending`.
    Saving never waits for the network. After the save, the cubit asks
-   `SyncVisits` to sync.
-2. `SyncVisits.triggerSync()` runs a sync pass. Only one pass runs at a time.
-   If a trigger arrives during a pass, the pass runs once more when it ends, so
-   a visit saved mid-pass is not missed.
-3. On its first pass after app start, the use case resets any visit left in
-   `syncing` to `pending`. The app may have been killed mid-request.
-4. The pass reads all visits oldest first and skips synced ones. For each
-   unsynced visit: mark `syncing`, call `VisitApi.send`, then mark `synced`, or
-   mark `failed` with the error message and keep the visit.
-5. After the pass, if visits are still unsynced, the use case sets one retry
+   `SyncScheduler` to sync.
+2. `SyncScheduler.triggerSync()` runs a sync pass by calling the `SyncVisits`
+   use case. Only one pass runs at a time. If a trigger arrives during a pass,
+   the pass runs once more when it ends, so a visit saved mid-pass is not
+   missed.
+3. On its first pass after app start, the scheduler calls
+   `ResetSyncingVisits` to reset any visit left in `syncing` to `pending`.
+   The app may have been killed mid-request.
+4. The `SyncVisits` use case reads all visits oldest first through `GetVisits`
+   and skips synced ones. For each unsynced visit it calls `SendVisit`: mark
+   `syncing`, call `VisitApi.send`, then mark `synced`, or mark `failed` with
+   the error message and keep the visit.
+5. After the pass, if visits are still unsynced, the scheduler sets one retry
    timer. The delay is 2s after the first failure, then 4s, 8s, 16s, 32s, and
    60s at most.
 6. Triggers: after save, app start, app resume, connectivity restored, manual
@@ -139,18 +151,24 @@ from earlier days.
 
 ## Decisions and trade-offs
 
-- **Two use cases.** `AddVisit` makes and saves one visit. `SyncVisits` holds
-  the sync and retry rules. Loading today's list calls the domain
-  `VisitRepository` interface directly, because there is no rule to hide there.
-- **One cubit and one state.** `VisitsCubit` owns today's list and the visit
-  form. The form screen uses the same cubit. The form fields are cleared when
-  the form opens. The today screen reloads from storage whenever
-  `SyncVisits.changes` fires, so sync state and list state never drift apart.
-- **Timers and time are injected.** `SyncVisits` gets a `TimerFactory`,
+- **One operation per use case file.** `AddVisit` saves a new visit.
+  `GetVisits` reads all visits. `SendVisit` sends one visit. `SyncVisits`
+  sends all unsynced visits in order. `ResetSyncingVisits` resets stuck
+  visits. `SyncScheduler` is not a use case: it only holds the timing rules
+  (triggers, one pass at a time, retry backoff, change events). The cubit and
+  the scheduler use these use cases only, never the repository or the API.
+- **One cubit with sealed states.** `VisitsCubit` owns today's list (loading,
+  loaded or error). The visit form is a stateful screen that owns its own
+  controllers, outcome, validation and saving flag. It calls
+  `cubit.saveVisit(...)`, which returns `Future<bool>`. On false the form shows
+  an error and keeps the input. The today screen reloads from storage whenever
+  `SyncScheduler.changes` fires, so sync state and list state never drift
+  apart.
+- **Timers and time are injected.** `SyncScheduler` gets a `TimerFactory`,
   `AddVisit` and `VisitsCubit` get a `Clock`, so tests run with no real delays.
-- **Recovery lives in `SyncVisits`.** The first pass resets stuck `syncing`
-  visits itself instead of relying on `main.dart` to call a separate method.
-  There is no wiring step to forget.
+- **Recovery lives in `SyncScheduler`.** The first pass resets stuck
+  `syncing` visits itself instead of relying on `main.dart` to call a separate
+  method. There is no wiring step to forget.
 - **One retry timer per pass, not per visit.** The delay uses the smallest
   attempt count among unsynced visits, and that pass tries all unsynced visits
   again. So a new failed visit (2s) also retries an old one sooner than its own
@@ -166,7 +184,7 @@ from earlier days.
   unknown status and throws on broken records. A corrupt record is not skipped;
   the today screen shows a load error instead. That is fine for a single-writer
   app.
-- **Small `Failure` class.** Data and use cases throw `Failure` with a message
+- **Small `Failure` class.** The data layer throws `Failure` with a message
   the UI can show. No dartz or other result package.
 - **Idempotency by UUID.** The visit id is made on the phone with `uuid` and
   used as the Hive key and the API idempotency key. This is what makes safe
@@ -191,10 +209,10 @@ from earlier days.
   is lost on restart. The phone's Hive box is the source of truth.
 - `ApiClient` uses a fixed 700 ms delay. Tests pass `Duration.zero`.
 - No pagination, search, or visit editing/deleting.
-- I verified the web build before the last folder restructure:
-  `flutter build web --release` compiled, and the release build ran in Chrome
-  with the today screen and no console errors. After the restructure I ran
-  format, analyze and the tests, but I did not run the app again.
+- I verified the web build after the UI update:
+  `flutter build web --release` compiled, and the release build ran in Chrome.
+  I checked the today screen, the visit form and the failed-visit flow, with
+  no console errors.
 - I did not run the app on an Android or iOS device. I did not run it on
   Windows either, because Visual Studio was not installed on my machine.
 - The Android, iOS and Windows toolchains were not tested at all.

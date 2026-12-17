@@ -26,6 +26,8 @@ class VisitModel {
 
   final Visit visit;
 
+  String get id => visit.id;
+
   Visit toEntity() => visit;
 
   Map<String, dynamic> toMap() => {

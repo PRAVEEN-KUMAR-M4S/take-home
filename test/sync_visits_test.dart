@@ -1,6 +1,10 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:take_home/core/network/api_client.dart';
+import 'package:take_home/features/visits/data/datasources/api_client.dart';
 import 'package:take_home/features/visits/domain/entities/visit.dart';
+import 'package:take_home/features/visits/domain/sync_scheduler.dart';
+import 'package:take_home/features/visits/domain/usecases/get_visits.dart';
+import 'package:take_home/features/visits/domain/usecases/reset_syncing_visits.dart';
+import 'package:take_home/features/visits/domain/usecases/send_visit.dart';
 import 'package:take_home/features/visits/domain/usecases/sync_visits.dart';
 import 'package:take_home/features/visits/domain/visit_api.dart';
 
@@ -31,12 +35,34 @@ class _FailOneVisitApi implements VisitApi {
   }
 }
 
+/// Builds the scheduler with the real use cases, as main.dart does.
+SyncScheduler makeScheduler({
+  required InMemoryVisitRepository repository,
+  required VisitApi api,
+  required FakeTimerFactory timers,
+}) {
+  final getVisits = GetVisits(repository: repository);
+  return SyncScheduler(
+    getVisits: getVisits,
+    syncVisits: SyncVisits(
+      getVisits: getVisits,
+      sendVisit: SendVisit(repository: repository, api: api),
+    ),
+    resetSyncingVisits: ResetSyncingVisits(repository: repository),
+    timers: timers,
+  );
+}
+
 void main() {
   test('success marks a visit synced', () async {
     final repository = InMemoryVisitRepository(initial: [makeVisit()]);
     final api = ApiClient(delay: Duration.zero, failureRate: 0);
     final timers = FakeTimerFactory();
-    final sync = SyncVisits(repository: repository, api: api, timers: timers);
+    final sync = makeScheduler(
+      repository: repository,
+      api: api,
+      timers: timers,
+    );
 
     await sync.triggerSync();
 
@@ -55,7 +81,11 @@ void main() {
       final api = ApiClient(delay: Duration.zero, failureRate: 0)
         ..isOffline = true;
       final timers = FakeTimerFactory();
-      final sync = SyncVisits(repository: repository, api: api, timers: timers);
+      final sync = makeScheduler(
+        repository: repository,
+        api: api,
+        timers: timers,
+      );
 
       await sync.triggerSync();
 
@@ -93,7 +123,11 @@ void main() {
     final api = ApiClient(delay: Duration.zero, failureRate: 0)
       ..isOffline = true;
     final timers = FakeTimerFactory();
-    final sync = SyncVisits(repository: repository, api: api, timers: timers);
+    final sync = makeScheduler(
+      repository: repository,
+      api: api,
+      timers: timers,
+    );
 
     final delays = <Duration>[];
     for (var i = 0; i < 8; i++) {
@@ -128,7 +162,7 @@ void main() {
       ],
     );
     final api = ApiClient(delay: Duration.zero, failureRate: 0);
-    final sync = SyncVisits(
+    final sync = makeScheduler(
       repository: repository,
       api: api,
       timers: FakeTimerFactory(),
@@ -152,7 +186,7 @@ void main() {
       ],
     );
     final timers = FakeTimerFactory();
-    final sync = SyncVisits(
+    final sync = makeScheduler(
       repository: repository,
       api: _FailOneVisitApi(),
       timers: timers,
@@ -171,7 +205,7 @@ void main() {
   test('concurrent triggers do not send the same visit twice', () async {
     final repository = InMemoryVisitRepository(initial: [makeVisit()]);
     final api = GatedVisitApi();
-    final sync = SyncVisits(
+    final sync = makeScheduler(
       repository: repository,
       api: api,
       timers: FakeTimerFactory(),
@@ -196,7 +230,7 @@ void main() {
     () async {
       final repository = InMemoryVisitRepository(initial: [makeVisit()]);
       final api = GatedVisitApi();
-      final sync = SyncVisits(
+      final sync = makeScheduler(
         repository: repository,
         api: api,
         timers: FakeTimerFactory(),
@@ -234,8 +268,12 @@ void main() {
       final api = ApiClient(delay: Duration.zero, failureRate: 0);
       final timers = FakeTimerFactory();
 
-      // A new SyncVisits stands for a fresh app start.
-      final sync = SyncVisits(repository: repository, api: api, timers: timers);
+      // A new scheduler stands for a fresh app start.
+      final sync = makeScheduler(
+        repository: repository,
+        api: api,
+        timers: timers,
+      );
 
       await sync.triggerSync();
 
@@ -245,7 +283,7 @@ void main() {
       expect(saved.attemptCount, 2);
       expect(api.storedIds, {'visit-1'});
 
-      // Recovery runs only on the first pass of this use case.
+      // Recovery runs only on the first pass of this scheduler.
       await sync.triggerSync();
       expect(repository.resetSyncingCalls, 1);
     },

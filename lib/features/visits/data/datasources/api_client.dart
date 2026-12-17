@@ -1,14 +1,16 @@
 import 'dart:math';
 
-import '../../features/visits/domain/entities/visit.dart';
-import '../../features/visits/domain/visit_api.dart';
-import '../offline_simulator.dart';
+import '../../../../core/offline_simulator.dart';
+import '../../domain/entities/visit.dart';
+import '../../domain/visit_api.dart';
 
 /// Defaults for the fake API that stands in for the backend.
 const Duration defaultApiDelay = Duration(milliseconds: 700);
 const double defaultApiFailureRate = 0.3;
 
-/// Stands in for the real backend. It uses no network.
+/// Fake remote data source that implements the domain [VisitApi] interface.
+/// It uses no network. It lives in the data layer, so core stays free of
+/// feature imports.
 ///
 /// - It waits [delay], so the "Syncing" state is visible in the UI.
 /// - It fails with probability [failureRate].
@@ -44,10 +46,10 @@ class ApiClient implements VisitApi, OfflineSimulator {
     _requests.add(visit.id);
 
     if (isOffline) {
-      throw const ApiException('No network (simulated offline)');
+      throw const ApiException('No network');
     }
     if (_random.nextDouble() < failureRate) {
-      throw const ApiException('Server unavailable (fake failure)');
+      throw const ApiException('Server unavailable');
     }
 
     _storedIds.add(visit.id);

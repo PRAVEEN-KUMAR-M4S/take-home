@@ -6,45 +6,40 @@ import '../../../../core/clock.dart';
 import '../../../../core/error/failures.dart';
 import '../../../../core/offline_simulator.dart';
 import '../../domain/entities/visit.dart';
-import '../../domain/repositories/visit_repository.dart';
+import '../../domain/sync_scheduler.dart';
 import '../../domain/usecases/add_visit.dart';
-import '../../domain/usecases/sync_visits.dart';
+import '../../domain/usecases/get_visits.dart';
 import 'visits_state.dart';
 
-/// Owns today's list and the visit form. It uses domain interfaces and use
-/// cases only.
+/// Owns today's list. It uses domain interfaces and use cases only.
 class VisitsCubit extends Cubit<VisitsState> {
   VisitsCubit({
-    required VisitRepository repository,
+    required GetVisits getVisits,
     required AddVisit addVisit,
-    required SyncVisits syncVisits,
+    required SyncScheduler syncScheduler,
     required Clock clock,
     required OfflineSimulator offlineSimulator,
-  }) : _repository = repository,
+  }) : _getVisits = getVisits,
        _addVisit = addVisit,
-       _syncVisits = syncVisits,
+       _syncScheduler = syncScheduler,
        _clock = clock,
        _offlineSimulator = offlineSimulator,
-       super(VisitsState(simulateOffline: offlineSimulator.isOffline)) {
-    _changesSubscription = _syncVisits.changes.listen((_) => refresh());
+       super(const VisitsLoading()) {
+    _changesSubscription = _syncScheduler.changes.listen((_) => refresh());
     refresh();
   }
 
-  final VisitRepository _repository;
+  final GetVisits _getVisits;
   final AddVisit _addVisit;
-  final SyncVisits _syncVisits;
+  final SyncScheduler _syncScheduler;
   final Clock _clock;
   final OfflineSimulator _offlineSimulator;
   late final StreamSubscription<void> _changesSubscription;
 
-  bool get _formLocked =>
-      state.formStatus == VisitFormStatus.saving ||
-      state.formStatus == VisitFormStatus.saved;
-
   /// Reloads visits from storage. Today's visits come newest first.
   Future<void> refresh() async {
     try {
-      final visits = await _repository.getAll(); // Oldest first.
+      final visits = await _getVisits(); // Oldest first.
       final today = _dateOnly(_clock.now());
       final todayVisits = visits
           .where((visit) => _dateOnly(visit.createdAt) == today)
@@ -60,18 +55,16 @@ class VisitsCubit extends Cubit<VisitsState> {
           .length;
 
       emit(
-        state.copyWith(
-          status: VisitsStatus.ready,
+        VisitsLoaded(
           todayVisits: todayVisits,
           olderUnsyncedCount: olderUnsynced,
-          clearError: true,
+          simulateOffline: _offlineSimulator.isOffline,
         ),
       );
     } catch (error) {
       emit(
-        state.copyWith(
-          status: VisitsStatus.failure,
-          errorMessage: error is Failure
+        VisitsError(
+          error is Failure
               ? error.message
               : 'Could not load visits from this phone.',
         ),
@@ -80,80 +73,44 @@ class VisitsCubit extends Cubit<VisitsState> {
   }
 
   /// Manual retry. Runs a sync pass now, which retries every unsynced visit.
-  Future<void> syncNow() => _syncVisits.triggerSync();
+  Future<void> syncNow() => _syncScheduler.triggerSync();
 
   /// Debug switch: while on, the fake API fails every call.
   Future<void> setSimulateOffline(bool offline) async {
     _offlineSimulator.isOffline = offline;
-    emit(state.copyWith(simulateOffline: offline));
-    if (!offline) {
-      await _syncVisits.triggerSync();
+    final current = state;
+    if (current is VisitsLoaded) {
+      emit(
+        VisitsLoaded(
+          todayVisits: current.todayVisits,
+          olderUnsyncedCount: current.olderUnsyncedCount,
+          simulateOffline: offline,
+        ),
+      );
     }
-  }
-
-  /// Clears the form before the visit form screen opens.
-  void startNewVisit() {
-    emit(state.resetForm());
-  }
-
-  void shopNameChanged(String value) {
-    if (_formLocked) return;
-    emit(state.copyWith(shopName: value));
-  }
-
-  void outcomeChanged(VisitOutcome value) {
-    if (_formLocked) return;
-    emit(state.copyWith(outcome: value));
-  }
-
-  void noteChanged(String value) {
-    if (_formLocked) return;
-    emit(state.copyWith(note: value));
+    if (!offline) {
+      await _syncScheduler.triggerSync();
+    }
   }
 
   /// Saves the visit on the phone first, then asks for a sync in the background.
   ///
-  /// A second tap while saving returns at once, so one form makes one visit.
-  Future<void> saveVisit() async {
-    if (_formLocked) return;
-    if (!state.isFormValid) {
-      emit(state.copyWith(showValidationErrors: true));
-      return;
-    }
-
-    emit(
-      state.copyWith(formStatus: VisitFormStatus.saving, clearFormError: true),
-    );
-
+  /// Returns false when the save fails, so the form can show an error and keep
+  /// the input.
+  Future<bool> saveVisit({
+    required String shopName,
+    required VisitOutcome outcome,
+    required String note,
+  }) async {
     try {
-      await _addVisit(
-        shopName: state.shopName,
-        outcome: state.outcome!,
-        note: state.note,
-      );
-    } on Failure catch (failure) {
-      emit(
-        state.copyWith(
-          formStatus: VisitFormStatus.error,
-          formErrorMessage: failure.message,
-        ),
-      );
-      return;
+      await _addVisit(shopName: shopName, outcome: outcome, note: note);
     } catch (_) {
-      emit(
-        state.copyWith(
-          formStatus: VisitFormStatus.error,
-          formErrorMessage:
-              'Could not save the visit on this phone. Try again.',
-        ),
-      );
-      return;
+      return false;
     }
-
-    emit(state.copyWith(formStatus: VisitFormStatus.saved));
     // Saving never waits for the network. The today screen reloads through
-    // SyncVisits.changes.
-    unawaited(_syncVisits.triggerSync());
+    // SyncScheduler.changes.
+    unawaited(_syncScheduler.triggerSync());
+    return true;
   }
 
   static DateTime _dateOnly(DateTime time) =>
