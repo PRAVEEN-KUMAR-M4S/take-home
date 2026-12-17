@@ -2,11 +2,9 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce/hive.dart';
-import 'package:take_home/core/constants.dart';
-import 'package:take_home/features/visits/data/hive_visit_data_source.dart';
-import 'package:take_home/features/visits/data/hive_visit_repository.dart';
-import 'package:take_home/features/visits/domain/sync_status.dart';
-import 'package:take_home/features/visits/domain/visit.dart';
+import 'package:take_home/features/visits/data/datasources/visit_local_datasource.dart';
+import 'package:take_home/features/visits/data/repositories/visit_repository_impl.dart';
+import 'package:take_home/features/visits/domain/entities/visit.dart';
 
 Visit makeVisit({
   String id = 'visit-1',
@@ -27,9 +25,9 @@ Visit makeVisit({
   );
 }
 
-Future<HiveVisitRepository> openRepository() async {
+Future<VisitRepositoryImpl> openRepository() async {
   final box = await Hive.openBox<dynamic>(visitsBoxName);
-  return HiveVisitRepository(HiveVisitDataSource(box));
+  return VisitRepositoryImpl(VisitLocalDataSource(box));
 }
 
 void main() {

@@ -1,10 +1,9 @@
 import 'dart:async';
 
 import 'package:take_home/core/clock.dart';
-import 'package:take_home/features/visits/domain/sync_status.dart';
-import 'package:take_home/features/visits/domain/visit.dart';
+import 'package:take_home/features/visits/domain/entities/visit.dart';
+import 'package:take_home/features/visits/domain/repositories/visit_repository.dart';
 import 'package:take_home/features/visits/domain/visit_api.dart';
-import 'package:take_home/features/visits/domain/visit_repository.dart';
 
 /// Clock that always returns the time the test sets.
 class FixedClock implements Clock {

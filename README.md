@@ -2,7 +2,7 @@
 
 A small Flutter app for field agents. An agent visits small shops and logs each
 visit on the phone. The network often drops, so every visit is saved on the
-phone first. A background sync service sends the visits to a fake API and
+phone first. A background sync use case sends the visits to a fake API and
 retries on failure.
 
 ## Prerequisites
@@ -29,10 +29,10 @@ flutter test
 
 14 tests, no real delays:
 
-- `test/sync_service_test.dart`: sync rules (success, failure then retry,
+- `test/sync_visits_test.dart`: sync rules (success, failure then retry,
   backoff, oldest first, one failure does not block others, concurrent
   triggers, save during a pass, recovery after a kill)
-- `test/hive_visit_repository_test.dart`: visits survive closing and reopening
+- `test/visit_repository_impl_test.dart`: visits survive closing and reopening
   the Hive box; sorting, upsert, and `resetSyncingToPending`
 - `test/visit_form_test.dart`: double-tap on Save creates one visit; validation
   errors
@@ -43,64 +43,75 @@ flutter test
 
 ```
 lib/
-  main.dart                 composition root: builds real objects, passes them in
-  app.dart                  providers, MaterialApp, app start/resume and
-                            connectivity triggers
+  main.dart                      composition root: creates all objects, provides
+                                 them, owns app-start/resume/connectivity triggers
   core/
-    clock.dart              Clock and TimerFactory (real; tests use fakes)
-    connectivity.dart       thin wrapper around connectivity_plus
-    constants.dart          app name, Hive box name, fake API and retry defaults
-    offline_simulator.dart  debug interface for the "Simulate offline" switch
-    theme.dart
+    clock.dart                   Clock and TimerFactory (real; tests use fakes)
+    connectivity.dart            thin wrapper around connectivity_plus
+    offline_simulator.dart       debug interface for the "Simulate offline" switch
+    error/
+      failures.dart              Failure (message only) shared by the layers
+    network/
+      api_client.dart            ApiClient: fake API with delay, random failure,
+                                 offline switch, idempotent by visit id
+    theme/
+      app_theme.dart
   features/visits/
-    domain/                 no Flutter, no packages except equatable
-      sync_status.dart      pending, syncing, synced, failed
-      visit.dart            Visit entity and VisitOutcome enum
-      visit_repository.dart storage interface
-      visit_api.dart        API interface and ApiException
+    domain/                      pure Dart, declares the interfaces it needs
+      entities/
+        visit.dart               Visit, VisitOutcome, SyncStatus
+      repositories/
+        visit_repository.dart    storage interface
+      visit_api.dart             VisitApi interface and ApiException
+      usecases/
+        add_visit.dart           builds a new visit and saves it locally
+        sync_visits.dart         sync and retry rules, no Flutter imports
     data/
-      hive_visit_data_source.dart   plain maps in one Hive box, key = visit id
-      hive_visit_repository.dart    implements VisitRepository
-      fake_visit_api.dart           implements VisitApi, OfflineSimulator
-    sync/
-      sync_service.dart     pure Dart sync logic, no widgets
+      models/
+        visit_model.dart         Visit <-> plain map conversion
+      datasources/
+        visit_local_datasource.dart  the only class that imports Hive
+      repositories/
+        visit_repository_impl.dart   implements VisitRepository
     presentation/
-      visits_cubit.dart / visits_state.dart       today screen state
-      visit_form_cubit.dart / visit_form_state.dart  form state
-      today_page.dart       today's visits
-      visit_form_page.dart  form to log one visit
-      widgets/visit_tile.dart, widgets/sync_status_chip.dart
+      cubit/
+        visits_cubit.dart / visits_state.dart   today list and visit form
+      screens/
+        today_visits_screen.dart
+        visit_form_screen.dart
+      widgets/
+        visit_tile.dart, sync_status_chip.dart
 test/
 ```
 
-Dependencies point inward: presentation and sync use domain interfaces only.
-Data classes implement those interfaces. `main.dart` is the only file that
-creates Hive, the fake API, and the services, then passes them to `ShopVisitsApp`.
-`app.dart` gives them to the widget tree with `MultiRepositoryProvider` and
-creates `VisitsCubit` with `BlocProvider(create:)`. Each form page creates its
-own `VisitFormCubit` with `BlocProvider(create:)` and reads its dependencies
-from the providers. The UI never talks to Hive or the API directly.
+Dependencies point inward: presentation uses domain interfaces and use cases.
+Data classes implement the domain interfaces. `main.dart` is the only file that
+creates Hive, the fake API, and the use cases, then passes them to
+`ShopVisitsApp`. The app gives them to the widget tree with
+`MultiRepositoryProvider` and creates one `VisitsCubit` with
+`BlocProvider(create:)`. The UI never talks to Hive or the API directly.
 
 ## Sync flow
 
-1. The form saves the visit to Hive with status `pending`. Saving never waits
-   for the network. After the save, the form asks `SyncService` to sync.
-2. `SyncService.triggerSync()` runs a sync pass. Only one pass runs at a time.
+1. The form calls `AddVisit`. It saves the visit to Hive with status `pending`.
+   Saving never waits for the network. After the save, the cubit asks
+   `SyncVisits` to sync.
+2. `SyncVisits.triggerSync()` runs a sync pass. Only one pass runs at a time.
    If a trigger arrives during a pass, the pass runs once more when it ends, so
    a visit saved mid-pass is not missed.
-3. On its first pass after app start, the service resets any visit left in
+3. On its first pass after app start, the use case resets any visit left in
    `syncing` to `pending`. The app may have been killed mid-request.
 4. The pass reads all visits oldest first and skips synced ones. For each
    unsynced visit: mark `syncing`, call `VisitApi.send`, then mark `synced`, or
    mark `failed` with the error message and keep the visit.
-5. After the pass, if visits are still unsynced, the service sets one retry
+5. After the pass, if visits are still unsynced, the use case sets one retry
    timer. The delay is 2s after the first failure, then 4s, 8s, 16s, 32s, and
    60s at most.
 6. Triggers: after save, app start, app resume, connectivity restored, manual
    retry (the Retry button on failed visits and "Sync now" on the earlier-days
    banner), and the retry timer.
-7. `FakeVisitApi` waits 700 ms, fails 30% of the time, and is idempotent by
-   visit id. A retry never creates a duplicate on the fake server.
+7. `ApiClient` waits 700 ms, fails 30% of the time, and is idempotent by visit
+   id. A retry never creates a duplicate on the fake server.
 
 `connectivity_plus` is only a hint to start a pass. The API result decides if a
 visit is synced.
@@ -128,17 +139,16 @@ from earlier days.
 
 ## Decisions and trade-offs
 
-- **No use-case classes.** The cubits and `SyncService` hold the logic. A use
-  case layer would only add pass-through files at this size.
-- **Two cubits.** `VisitsCubit` owns today's list and counts. `VisitFormCubit`
-  is created for each open form and owns the form. The today screen reloads
-  from storage whenever `SyncService.changes` fires, so sync state and list
-  state never drift apart.
-- **Timers are injected.** `SyncService` gets a `TimerFactory` (and a `Clock`
-  is used by the cubits for "today" and `createdAt`), so tests run with no real
-  delays. `SyncService` itself does not need the clock, so it does not take
-  one.
-- **Recovery lives in `SyncService`.** The first pass resets stuck `syncing`
+- **Two use cases.** `AddVisit` makes and saves one visit. `SyncVisits` holds
+  the sync and retry rules. Loading today's list calls the domain
+  `VisitRepository` interface directly, because there is no rule to hide there.
+- **One cubit and one state.** `VisitsCubit` owns today's list and the visit
+  form. The form screen uses the same cubit. The form fields are cleared when
+  the form opens. The today screen reloads from storage whenever
+  `SyncVisits.changes` fires, so sync state and list state never drift apart.
+- **Timers and time are injected.** `SyncVisits` gets a `TimerFactory`,
+  `AddVisit` and `VisitsCubit` get a `Clock`, so tests run with no real delays.
+- **Recovery lives in `SyncVisits`.** The first pass resets stuck `syncing`
   visits itself instead of relying on `main.dart` to call a separate method.
   There is no wiring step to forget.
 - **One retry timer per pass, not per visit.** The delay uses the smallest
@@ -147,15 +157,17 @@ from earlier days.
   60s cap. Per-visit timers would be more exact but add state and tests.
   Manual triggers ignore the backoff and run at once.
 - **Offline switch.** The brief asks for a "Simulate offline" switch. The UI
-  must not know `FakeVisitApi`, so `core/offline_simulator.dart` declares a
-  small `OfflineSimulator` interface that the fake API implements. It is a
-  debug seam, not a domain rule. The real API would not implement it.
-- **Plain maps in Hive.** No code generation, so the data is easy to read in
-  a debugger. The map conversion lives in the Hive data source, so the `Visit`
-  entity does not know the storage format. The data source falls back to
-  `pending` for an unknown status and throws on broken records. A corrupt
-  record is not skipped; the today screen shows a load error instead. That is
-  fine for a single-writer app.
+  must not know `ApiClient`, so `core/offline_simulator.dart` declares a small
+  `OfflineSimulator` interface that `ApiClient` implements. It is a debug seam,
+  not a domain rule. A real API would not implement it.
+- **Plain maps in Hive.** No code generation, so the data is easy to read in a
+  debugger. `VisitModel` converts between `Visit` and the map, so the entity
+  does not know the storage format. The model falls back to `pending` for an
+  unknown status and throws on broken records. A corrupt record is not skipped;
+  the today screen shows a load error instead. That is fine for a single-writer
+  app.
+- **Small `Failure` class.** Data and use cases throw `Failure` with a message
+  the UI can show. No dartz or other result package.
 - **Idempotency by UUID.** The visit id is made on the phone with `uuid` and
   used as the Hive key and the API idempotency key. This is what makes safe
   retries possible.
@@ -177,10 +189,12 @@ from earlier days.
   That is why the API result, not the hint, decides success.
 - The fake API stores accepted ids only in memory, so data on the fake server
   is lost on restart. The phone's Hive box is the source of truth.
-- `FakeVisitApi` uses a fixed 700 ms delay. Tests pass `Duration.zero`.
+- `ApiClient` uses a fixed 700 ms delay. Tests pass `Duration.zero`.
 - No pagination, search, or visit editing/deleting.
-- I verified the web build: `flutter build web --release` compiled, and the
-  release build ran in Chrome with the today screen and no console errors.
+- I verified the web build before the last folder restructure:
+  `flutter build web --release` compiled, and the release build ran in Chrome
+  with the today screen and no console errors. After the restructure I ran
+  format, analyze and the tests, but I did not run the app again.
 - I did not run the app on an Android or iOS device. I did not run it on
   Windows either, because Visual Studio was not installed on my machine.
 - The Android, iOS and Windows toolchains were not tested at all.

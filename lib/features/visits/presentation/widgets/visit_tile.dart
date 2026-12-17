@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../../domain/sync_status.dart';
-import '../../domain/visit.dart';
+import '../../domain/entities/visit.dart';
 import 'sync_status_chip.dart';
 
 /// One visit in the today list: shop, outcome, note and sync state.

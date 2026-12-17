@@ -1,33 +1,21 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
-import '../../../../core/clock.dart';
-import '../../domain/sync_status.dart';
-import '../../domain/visit_repository.dart';
-import '../../sync/sync_service.dart';
-import '../visit_form_cubit.dart';
-import 'visit_form_page.dart';
-import '../visits_cubit.dart';
-import '../visits_state.dart';
+import '../../domain/entities/visit.dart';
+import '../cubit/visits_cubit.dart';
+import '../cubit/visits_state.dart';
 import '../widgets/visit_tile.dart';
+import 'visit_form_screen.dart';
 
 /// Today's visits, newest first, with sync state and a debug offline switch.
-class TodayPage extends StatelessWidget {
-  const TodayPage({super.key});
+class TodayVisitsScreen extends StatelessWidget {
+  const TodayVisitsScreen({super.key});
 
   Future<void> _openForm(BuildContext context) async {
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (context) => BlocProvider<VisitFormCubit>(
-          create: (context) => VisitFormCubit(
-            repository: context.read<VisitRepository>(),
-            syncService: context.read<SyncService>(),
-            clock: context.read<Clock>(),
-          ),
-          child: const VisitFormPage(),
-        ),
-      ),
-    );
+    context.read<VisitsCubit>().startNewVisit();
+    await Navigator.of(
+      context,
+    ).push(MaterialPageRoute<void>(builder: (_) => const VisitFormScreen()));
     if (!context.mounted) return;
     // Reload right away. The new visit shows even if sync has not started yet
     // or its first storage write fails.

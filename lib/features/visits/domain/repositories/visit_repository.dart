@@ -1,5 +1,4 @@
-import 'sync_status.dart';
-import 'visit.dart';
+import '../entities/visit.dart';
 
 /// Local storage for visits. The rest of the app never touches Hive directly.
 abstract interface class VisitRepository {

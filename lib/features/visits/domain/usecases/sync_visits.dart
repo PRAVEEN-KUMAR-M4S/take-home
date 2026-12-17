@@ -1,19 +1,21 @@
 import 'dart:async';
 import 'dart:math';
 
-import '../../../core/clock.dart';
-import '../../../core/constants.dart';
-import '../domain/sync_status.dart';
-import '../domain/visit.dart';
-import '../domain/visit_api.dart';
-import '../domain/visit_repository.dart';
+import '../../../../core/clock.dart';
+import '../entities/visit.dart';
+import '../repositories/visit_repository.dart';
+import '../visit_api.dart';
+
+/// Retry backoff: 2s, 4s, 8s, ... capped at 60s.
+const Duration defaultInitialRetryDelay = Duration(seconds: 2);
+const Duration defaultMaxRetryDelay = Duration(seconds: 60);
 
 /// Pushes unsynced visits to the API, one visit at a time.
 ///
 /// Pure Dart: it has no Flutter imports. The UI calls [triggerSync] from its
 /// triggers and reloads visits when [changes] fires.
-class SyncService {
-  SyncService({
+class SyncVisits {
+  SyncVisits({
     required VisitRepository repository,
     required VisitApi api,
     required TimerFactory timers,

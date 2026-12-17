@@ -1,9 +1,12 @@
 import 'dart:math';
 
-import '../../../core/constants.dart';
-import '../../../core/offline_simulator.dart';
-import '../domain/visit.dart';
-import '../domain/visit_api.dart';
+import '../../features/visits/domain/entities/visit.dart';
+import '../../features/visits/domain/visit_api.dart';
+import '../offline_simulator.dart';
+
+/// Defaults for the fake API that stands in for the backend.
+const Duration defaultApiDelay = Duration(milliseconds: 700);
+const double defaultApiFailureRate = 0.3;
 
 /// Stands in for the real backend. It uses no network.
 ///
@@ -11,10 +14,10 @@ import '../domain/visit_api.dart';
 /// - It fails with probability [failureRate].
 /// - It is idempotent by visit id: a repeated id is accepted again, but the
 ///   fake server stores it only once.
-class FakeVisitApi implements VisitApi, OfflineSimulator {
-  FakeVisitApi({
-    this.delay = fakeApiDelay,
-    this.failureRate = fakeApiFailureRate,
+class ApiClient implements VisitApi, OfflineSimulator {
+  ApiClient({
+    this.delay = defaultApiDelay,
+    this.failureRate = defaultApiFailureRate,
     Random? random,
   }) : _random = random ?? Random();
 

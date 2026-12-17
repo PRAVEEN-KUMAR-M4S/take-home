@@ -1,4 +1,4 @@
-import 'visit.dart';
+import 'entities/visit.dart';
 
 /// The remote endpoint that receives visits.
 abstract interface class VisitApi {

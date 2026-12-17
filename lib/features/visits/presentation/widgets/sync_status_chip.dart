@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../../domain/sync_status.dart';
+import '../../domain/entities/visit.dart';
 
 /// Small colored label for a visit's sync state.
 class SyncStatusChip extends StatelessWidget {

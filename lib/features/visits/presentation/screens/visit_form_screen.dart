@@ -1,28 +1,28 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
-import '../../domain/visit.dart';
-import '../visit_form_cubit.dart';
-import '../visit_form_state.dart';
+import '../../domain/entities/visit.dart';
+import '../cubit/visits_cubit.dart';
+import '../cubit/visits_state.dart';
 
-/// Form to log one visit. The page closes itself when the save succeeds.
-class VisitFormPage extends StatelessWidget {
-  const VisitFormPage({super.key});
+/// Form to log one visit. The screen closes itself when the save succeeds.
+class VisitFormScreen extends StatelessWidget {
+  const VisitFormScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return BlocListener<VisitFormCubit, VisitFormState>(
+    return BlocListener<VisitsCubit, VisitsState>(
       listenWhen: (previous, current) =>
-          previous.status != VisitFormStatus.saved &&
-          current.status == VisitFormStatus.saved,
+          previous.formStatus != VisitFormStatus.saved &&
+          current.formStatus == VisitFormStatus.saved,
       listener: (context, state) => Navigator.of(context).pop(),
       child: Scaffold(
         appBar: AppBar(title: const Text('Log a visit')),
         body: SafeArea(
-          child: BlocBuilder<VisitFormCubit, VisitFormState>(
+          child: BlocBuilder<VisitsCubit, VisitsState>(
             builder: (context, state) {
-              final cubit = context.read<VisitFormCubit>();
-              final saving = state.status == VisitFormStatus.saving;
+              final cubit = context.read<VisitsCubit>();
+              final saving = state.formStatus == VisitFormStatus.saving;
               final errorColor = Theme.of(context).colorScheme.error;
 
               return ListView(
@@ -78,17 +78,17 @@ class VisitFormPage extends StatelessWidget {
                     ),
                     onChanged: cubit.noteChanged,
                   ),
-                  if (state.errorMessage != null) ...[
+                  if (state.formErrorMessage != null) ...[
                     const SizedBox(height: 16),
                     Text(
-                      state.errorMessage!,
+                      state.formErrorMessage!,
                       style: TextStyle(color: errorColor),
                     ),
                   ],
                   const SizedBox(height: 24),
                   FilledButton(
                     key: const Key('saveButton'),
-                    onPressed: saving ? null : cubit.save,
+                    onPressed: saving ? null : cubit.saveVisit,
                     child: Padding(
                       padding: const EdgeInsets.symmetric(vertical: 12),
                       child: saving

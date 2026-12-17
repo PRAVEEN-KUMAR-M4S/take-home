@@ -1,10 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:take_home/core/constants.dart';
-import 'package:take_home/features/visits/data/fake_visit_api.dart';
-import 'package:take_home/features/visits/domain/sync_status.dart';
-import 'package:take_home/features/visits/domain/visit.dart';
+import 'package:take_home/core/network/api_client.dart';
+import 'package:take_home/features/visits/domain/entities/visit.dart';
+import 'package:take_home/features/visits/domain/usecases/sync_visits.dart';
 import 'package:take_home/features/visits/domain/visit_api.dart';
-import 'package:take_home/features/visits/sync/sync_service.dart';
 
 import 'support/fakes.dart';
 
@@ -36,9 +34,9 @@ class _FailOneVisitApi implements VisitApi {
 void main() {
   test('success marks a visit synced', () async {
     final repository = InMemoryVisitRepository(initial: [makeVisit()]);
-    final api = FakeVisitApi(delay: Duration.zero, failureRate: 0);
+    final api = ApiClient(delay: Duration.zero, failureRate: 0);
     final timers = FakeTimerFactory();
-    final sync = SyncService(repository: repository, api: api, timers: timers);
+    final sync = SyncVisits(repository: repository, api: api, timers: timers);
 
     await sync.triggerSync();
 
@@ -54,14 +52,10 @@ void main() {
     'failure marks a visit failed, keeps it, and a later retry succeeds',
     () async {
       final repository = InMemoryVisitRepository(initial: [makeVisit()]);
-      final api = FakeVisitApi(delay: Duration.zero, failureRate: 0)
+      final api = ApiClient(delay: Duration.zero, failureRate: 0)
         ..isOffline = true;
       final timers = FakeTimerFactory();
-      final sync = SyncService(
-        repository: repository,
-        api: api,
-        timers: timers,
-      );
+      final sync = SyncVisits(repository: repository, api: api, timers: timers);
 
       await sync.triggerSync();
 
@@ -96,10 +90,10 @@ void main() {
 
   test('backoff doubles from 2s and is capped at 60s', () async {
     final repository = InMemoryVisitRepository(initial: [makeVisit()]);
-    final api = FakeVisitApi(delay: Duration.zero, failureRate: 0)
+    final api = ApiClient(delay: Duration.zero, failureRate: 0)
       ..isOffline = true;
     final timers = FakeTimerFactory();
-    final sync = SyncService(repository: repository, api: api, timers: timers);
+    final sync = SyncVisits(repository: repository, api: api, timers: timers);
 
     final delays = <Duration>[];
     for (var i = 0; i < 8; i++) {
@@ -133,8 +127,8 @@ void main() {
         ),
       ],
     );
-    final api = FakeVisitApi(delay: Duration.zero, failureRate: 0);
-    final sync = SyncService(
+    final api = ApiClient(delay: Duration.zero, failureRate: 0);
+    final sync = SyncVisits(
       repository: repository,
       api: api,
       timers: FakeTimerFactory(),
@@ -158,7 +152,7 @@ void main() {
       ],
     );
     final timers = FakeTimerFactory();
-    final sync = SyncService(
+    final sync = SyncVisits(
       repository: repository,
       api: _FailOneVisitApi(),
       timers: timers,
@@ -177,7 +171,7 @@ void main() {
   test('concurrent triggers do not send the same visit twice', () async {
     final repository = InMemoryVisitRepository(initial: [makeVisit()]);
     final api = GatedVisitApi();
-    final sync = SyncService(
+    final sync = SyncVisits(
       repository: repository,
       api: api,
       timers: FakeTimerFactory(),
@@ -202,7 +196,7 @@ void main() {
     () async {
       final repository = InMemoryVisitRepository(initial: [makeVisit()]);
       final api = GatedVisitApi();
-      final sync = SyncService(
+      final sync = SyncVisits(
         repository: repository,
         api: api,
         timers: FakeTimerFactory(),
@@ -216,7 +210,7 @@ void main() {
       await repository.save(
         makeVisit(id: 'visit-2', createdAt: DateTime(2026, 12, 17, 10)),
       );
-      sync.triggerSync(); // The form cubit does this after a save.
+      sync.triggerSync(); // The cubit does this after a save.
       api.releaseAll();
       await pumpEventQueue();
       api.releaseAll(); // Release the send for visit-2 in the second run.
@@ -237,15 +231,11 @@ void main() {
       final repository = InMemoryVisitRepository(
         initial: [makeVisit(syncStatus: SyncStatus.syncing, attemptCount: 1)],
       );
-      final api = FakeVisitApi(delay: Duration.zero, failureRate: 0);
+      final api = ApiClient(delay: Duration.zero, failureRate: 0);
       final timers = FakeTimerFactory();
 
-      // A new SyncService stands for a fresh app start.
-      final sync = SyncService(
-        repository: repository,
-        api: api,
-        timers: timers,
-      );
+      // A new SyncVisits stands for a fresh app start.
+      final sync = SyncVisits(repository: repository, api: api, timers: timers);
 
       await sync.triggerSync();
 
@@ -255,7 +245,7 @@ void main() {
       expect(saved.attemptCount, 2);
       expect(api.storedIds, {'visit-1'});
 
-      // Recovery runs only on the first pass of this service.
+      // Recovery runs only on the first pass of this use case.
       await sync.triggerSync();
       expect(repository.resetSyncingCalls, 1);
     },
