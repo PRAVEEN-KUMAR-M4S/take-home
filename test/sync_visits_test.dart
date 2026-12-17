@@ -92,7 +92,7 @@ void main() {
       final failed = (await repository.getAll()).single;
       expect(failed.syncStatus, SyncStatus.failed);
       expect(failed.attemptCount, 1);
-      expect(failed.lastError, 'No network (simulated offline)');
+      expect(failed.lastError, 'No network');
       expect(timers.active.single.delay, const Duration(seconds: 2));
 
       // The retry timer fires while the phone is still offline.
